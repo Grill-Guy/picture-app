@@ -1,4 +1,5 @@
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
+import { getToken, uploadJobToDrive, saveJob, setStatus, watchJobs } from "./firebase";
 
 // ─── COLORS ───────────────────────────────────────────────────────────────────
 const RED     = "#cc2222";
@@ -373,6 +374,31 @@ export default function App() {
     setReviewJob(p => p?.code===code ? fn(p) : p);
   };
 
+  const [cloud, setCloud] = useState([]);
+  useEffect(() => {
+    if (screen !== "admin") return;
+    return watchJobs(setCloud, () => toast("Couldn't load jobs", RED));
+  }, [screen]);
+  const enterAdmin = async () => {
+    try { await getToken(); setScreen("admin"); } catch (e) { toast("Google sign-in failed", RED); }
+  };
+  const submitJob = async () => {
+    const job = reviewJob;
+    try {
+      await getToken();
+      toast("Uploading…", YELLOW);
+      const { folderUrl, links } = await uploadJobToDrive(job, CHECKLIST, PHASES, (n, t) => toast("Uploading " + n + "/" + t + "…", YELLOW));
+      const done = { ...job, status: "pending" };
+      await saveJob(done, links, folderUrl);
+      patch(job.code, j => ({ ...j, status: "pending", driveUrl: folderUrl }));
+      toast("✓ Submitted for review");
+      setScreen("shift");
+    } catch (e) {
+      console.error(e);
+      toast(e.message === "expired" ? "Sign-in expired — tap Submit again" : "Upload failed — tap Submit to retry", RED);
+    }
+  };
+
   const openJob = job => { setActiveJob(job); setPhase("BEFORE"); setScreen("checklist"); };
 
   // ── HOME ──────────────────────────────────────────────────────────────────
@@ -534,7 +560,7 @@ export default function App() {
       job={reviewJob}
       snack={snack}
       onBack={()=>setScreen("shift")}
-      onSubmit={()=>{ patch(reviewJob.code,j=>({...j,status:"pending"})); toast("✓ Submitted for review"); setScreen("shift"); }}
+      onSubmit={submitJob}
       onDeletePrimary={id=>patch(reviewJob.code, j => {
         const old = j.media[id]||{};
         return { ...j, media:{ ...j.media, [id]:{ ...old, primary:null } } };
@@ -561,10 +587,10 @@ export default function App() {
         <div style={{ width:"100%", maxWidth:400 }}>
           <FieldLabel text="Admin PIN" />
           <TextInput type="password" value="" onChange={()=>{}} placeholder="Enter PIN"
-            onKey={e=>{ if(e.key==="Enter"){ setScreen("admin"); }}} />
+            onKey={e=>{ if(e.key==="Enter") enterAdmin(); }} />
         </div>
         <div style={{ width:"100%", maxWidth:400 }}>
-          <BigBtn label="ENTER DASHBOARD" onClick={()=>setScreen("admin")} />
+          <BigBtn label="ENTER DASHBOARD" onClick={enterAdmin} />
         </div>
         <div style={{ fontSize:14, color:GREY }}>Demo mode — any PIN works</div>
       </div>
@@ -579,10 +605,10 @@ export default function App() {
   // ── ADMIN DASHBOARD ───────────────────────────────────────────────────────
   if (screen==="admin") return (
     <AdminScreen
-      jobs={jobs}
+      jobs={[...cloud.filter(c=>!jobs.some(j=>j.code===c.code)), ...jobs]}
       snack={snack}
       onPreview={job=>{ setReportJob(job); setScreen("report"); }}
-      onApprove={code=>{ patch(code,j=>({...j,status:"approved"})); toast("✓ Approved — client link is live",GREEN); }}
+      onApprove={code=>{ patch(code,j=>({...j,status:"approved"})); setStatus(code,"approved").then(()=>toast("✓ Approved",GREEN)).catch(()=>toast("Approve failed",RED)); }}
       onBack={()=>setScreen("home")}
       toast={toast}
     />
@@ -1062,6 +1088,11 @@ function AdminScreen({ jobs, snack, onApprove, onPreview, onBack, toast }) {
               {(job.status==="pending" || job.status==="approved") && (
                 <div style={{ marginTop:14 }}>
                   <BigBtn label="👁  PREVIEW CLIENT REPORT" onClick={()=>onPreview(job)} bg={STEEL} border={BORDER} />
+                </div>
+              )}
+              {job.driveUrl && (
+                <div style={{ marginTop:14 }}>
+                  <a href={job.driveUrl} target="_blank" rel="noreferrer" style={{ display:"block", textAlign:"center", textDecoration:"none", padding:"20px 16px", borderRadius:14, fontSize:20, fontWeight:700, letterSpacing:2, background:STEEL, color:WHITE, border:"2px solid "+BORDER }}>📁  OPEN DRIVE FOLDER</a>
                 </div>
               )}
               {job.status==="approved" && (
